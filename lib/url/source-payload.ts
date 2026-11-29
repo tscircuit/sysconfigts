@@ -1,5 +1,6 @@
 import { Gunzip, gzipSync } from "fflate"
 import { z } from "zod"
+import { computeCrc32 } from "./compute-crc32"
 import { MAX_SYSCONFIG_SOURCE_BYTES } from "./limits"
 
 export { MAX_SYSCONFIG_SOURCE_BYTES } from "./limits"
@@ -47,6 +48,7 @@ export type SysConfigSourcePayload = z.infer<
 >
 
 function gunzipBounded(bytes: Uint8Array, limit: number) {
+  if (bytes.byteLength < 18) throw new Error("Truncated SysConfig gzip stream")
   const chunks: Uint8Array[] = []
   let size = 0
   const decoder = new Gunzip((chunk) => {
@@ -67,6 +69,15 @@ function gunzipBounded(bytes: Uint8Array, limit: number) {
     result.set(chunk, offset)
     offset += chunk.byteLength
   }
+  const trailer = new DataView(
+    bytes.buffer,
+    bytes.byteOffset + bytes.byteLength - 8,
+    8,
+  )
+  const expectedCrc = trailer.getUint32(0, true)
+  const expectedSize = trailer.getUint32(4, true)
+  if (expectedCrc !== computeCrc32(result) || expectedSize !== size >>> 0)
+    throw new Error("Corrupted SysConfig gzip trailer")
   return result
 }
 
